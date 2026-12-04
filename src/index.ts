@@ -54,6 +54,10 @@ export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
   }
 }
 
+// The old session class stays exported, unbound, only until migration v3 deletes it together
+// with every session it stored; no route reaches it.
+export class MyMCP extends GraphorMCP {}
+
 export type ServerConfig = {
   /**
    * The name of the company/project
