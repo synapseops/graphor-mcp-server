@@ -32,7 +32,7 @@ const serverConfig: ServerConfig = {
   ],
 };
 
-export class MyMCP extends McpAgent<Env, unknown, MCPProps> {
+export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
   server: McpServer;
 
   /**
@@ -172,8 +172,8 @@ function providerFor(origin: string, env: Env): OAuthProvider<Env> {
     const rules = redirectRules(env);
     provider = new OAuthProvider<Env>({
       apiHandlers: {
-        '/sse': ownerGuarded('sse', MyMCP.serveSSE('/sse') as unknown as ExportedHandler<Env>), // legacy SSE
-        '/mcp': ownerGuarded('streamable-http', MyMCP.serve('/mcp') as unknown as ExportedHandler<Env>), // Streaming HTTP
+        '/sse': ownerGuarded('sse', GraphorMCP.serveSSE('/sse') as unknown as ExportedHandler<Env>), // legacy SSE
+        '/mcp': ownerGuarded('streamable-http', GraphorMCP.serve('/mcp') as unknown as ExportedHandler<Env>), // Streaming HTTP
       },
       // Type assertion needed due to Headers type mismatch between Hono and @cloudflare/workers-types
       // At runtime, Hono's fetch handler is fully compatible with ExportedHandler

@@ -21,7 +21,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.33.0",
-    "graphor-mcp": "^0.25.0",
+    "graphor-mcp": "0.27.0",
     "hono": "^4.11.7",
     "zod": "4.6.7"
   }
