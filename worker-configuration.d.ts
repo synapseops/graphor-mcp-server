@@ -4,12 +4,12 @@
 declare namespace Cloudflare {
 	interface GlobalProps {
 		mainModule: typeof import("./src/index");
-		durableNamespaces: "MyMCP";
+		durableNamespaces: "GraphorMCP";
 	}
 	interface Env {
 		OAUTH_KV: KVNamespace;
 		ASSETS: Fetcher;
-		MCP_OBJECT: DurableObjectNamespace<import("./src/index").MyMCP>;
+		MCP_OBJECT: DurableObjectNamespace<import("./src/index").GraphorMCP>;
 		ALLOWED_REDIRECT_URIS?: string;
 		GRAPHOR_API_BASE_URL?: string;
 		/** Worker secret: the key of the HMAC that derives grant owner ids. */
