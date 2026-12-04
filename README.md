@@ -10,6 +10,8 @@ https://mcp.graphor.workers.dev/sse
 
 > Looking for the local MCP server instead? See the [Local MCP Server](#local-mcp-server) section below or the [graphor-mcp](https://www.npmjs.com/package/graphor-mcp) package.
 
+**Supported clients.** The server completes sign-in only for these redirect targets: Claude (claude.ai, Claude Desktop and mobile through the hosted callback, Claude Code through a local loopback callback), ChatGPT, Cursor, VS Code, and any client that uses a local loopback callback (`localhost`, `127.0.0.1` or `[::1]`). Sign-in asks for your Graphor API key once, checks it, and shows the application and where it returns to: approve only a request you started yourself.
+
 ## Local MCP Server
 
 For local MCP clients (e.g. Cursor, VS Code), you can use the [`graphor-mcp`](https://www.npmjs.com/package/graphor-mcp) package which authenticates via API key instead of OAuth.

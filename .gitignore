@@ -176,3 +176,10 @@ dist
 
 .dev.vars
 .wrangler/
+
+# Python bytecode (scripts/)
+__pycache__/
+*.pyc
+
+# Local staging config (written for a staging deploy, never committed)
+wrangler.staging.jsonc

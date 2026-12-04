@@ -1,13 +1,15 @@
 import { makeOAuthConsent } from './app';
+import { isLoopbackHost, redirectAllowed, redirectRules } from './redirects';
 import { McpAgent } from 'agents/mcp';
-import OAuthProvider from '@cloudflare/workers-oauth-provider';
+import OAuthProvider, { type ClientRegistrationCallbackOptions } from '@cloudflare/workers-oauth-provider';
 import { McpOptions, initMcpServer, newMcpServer, ClientOptions } from 'graphor-mcp/server';
-import type { ExportedHandler } from '@cloudflare/workers-types';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 type MCPProps = {
   clientProps: ClientOptions;
   clientConfig: McpOptions;
+  /** The grant owner the session was opened for; later requests must carry the same owner. */
+  ownerId?: string;
 };
 
 /**
@@ -32,12 +34,22 @@ const serverConfig: ServerConfig = {
 
 export class MyMCP extends McpAgent<Env, unknown, MCPProps> {
   server: McpServer;
+
+  /**
+   * Whether `ownerId` may use this session. A request that names a session can only join one that
+   * already exists and was opened by the same owner; a session with no stored owner is refused.
+   */
+  async ownerMatches(ownerId: string): Promise<boolean> {
+    const props = await this.ctx.storage.get<MCPProps>('props');
+    return props !== undefined && ownerId !== '' && (props.ownerId ?? '') === ownerId;
+  }
+
   async init() {
     this.server = await newMcpServer();
     initMcpServer({
       server: this.server,
-      clientOptions: this.props.clientProps,
-      mcpOptions: this.props.clientConfig,
+      clientOptions: this.props?.clientProps,
+      mcpOptions: this.props?.clientConfig,
     });
   }
 }
@@ -75,18 +87,167 @@ export type ClientProperty = {
   options?: { label: string; value: string }[];
 };
 
-// Export the OAuth handler as the default
-export default new OAuthProvider({
-  apiHandlers: {
-    // @ts-expect-error
-    '/sse': MyMCP.serveSSE('/sse'), // legacy SSE
-    // @ts-expect-error
-    '/mcp': MyMCP.serve('/mcp'), // Streaming HTTP
+// Names shown on the consent page: Latin letters, digits and a little punctuation, no format or
+// control characters, so a registration cannot imitate another client with lookalike characters.
+const CLIENT_NAME = /^[\p{Script=Latin}\p{N} ._()\-:'&,+/]{1,100}$/u;
+
+/**
+ * Limits on dynamically registered clients: every redirect URI must be on the allow-list, and
+ * the name must be short and plain.
+ */
+export function checkClientRegistration(rules: string[], { clientMetadata }: ClientRegistrationCallbackOptions) {
+  const redirectUris = clientMetadata.redirect_uris;
+  if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > 5) {
+    return { code: 'invalid_redirect_uri', description: 'Between 1 and 5 redirect URIs are required.' };
+  }
+  if (redirectUris.some((uri) => typeof uri !== 'string' || uri.length > 512)) {
+    return { code: 'invalid_redirect_uri', description: 'Redirect URIs must be strings of at most 512 characters.' };
+  }
+  if (redirectUris.some((uri) => !redirectAllowed(uri, rules))) {
+    return { code: 'invalid_redirect_uri', description: 'This server accepts redirect URIs only for supported MCP clients.' };
+  }
+  const name = clientMetadata.client_name;
+  if (name !== undefined && (typeof name !== 'string' || name.normalize('NFKC') !== name || !CLIENT_NAME.test(name))) {
+    return { code: 'invalid_client_metadata', description: 'client_name must be at most 100 plain characters.' };
+  }
+  return undefined;
+}
+
+/**
+ * Routes a request that names a session only if its token belongs to the session's owner. The
+ * session id is read exactly where the transport's own handler reads it: the `sessionId` query
+ * parameter for SSE, the `mcp-session-id` header for streamable HTTP.
+ */
+export function sessionIdFor(kind: 'sse' | 'streamable-http', request: Request): string | null {
+  return kind === 'sse' ? new URL(request.url).searchParams.get('sessionId') : request.headers.get('mcp-session-id');
+}
+
+/**
+ * A 401 that makes the client sign in again. Tokens issued before owners were recorded carry no
+ * owner; answering them with 401 (not 404) lets clients start a fresh authorization.
+ */
+export function signInAgain(request: Request): Response {
+  const origin = new URL(request.url).origin;
+  return new Response(JSON.stringify({ error: 'invalid_token', error_description: 'Please sign in again.' }), {
+    status: 401,
+    headers: {
+      'content-type': 'application/json',
+      'www-authenticate': `Bearer error="invalid_token", error_description="Please sign in again.", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+    },
+  });
+}
+
+function ownerGuarded(kind: 'sse' | 'streamable-http', handler: ExportedHandler<Env>): ExportedHandler<Env> {
+  return {
+    async fetch(request, env, ctx) {
+      const ownerId = (ctx as unknown as { props?: MCPProps }).props?.ownerId ?? '';
+      if (ownerId === '') return signInAgain(request as unknown as Request);
+      const sessionId = sessionIdFor(kind, request as unknown as Request);
+      if (sessionId !== null) {
+        const notFound = () => new Response('Session not found', { status: 404 });
+        if (sessionId === '') return notFound();
+        const stub = env.MCP_OBJECT.get(env.MCP_OBJECT.idFromName(`${kind}:${sessionId}`));
+        let matches = false;
+        try {
+          matches = await stub.ownerMatches(ownerId);
+        } catch {
+          matches = false;
+        }
+        if (!matches) return notFound();
+      }
+      return handler.fetch!(request as never, env, ctx);
+    },
+  };
+}
+
+const providers = new Map<string, OAuthProvider<Env>>();
+
+/**
+ * One provider per origin. The protected resource is the origin the server is reached on,
+ * which is what this server has always advertised, so it covers both `/sse` and `/mcp`.
+ */
+function providerFor(origin: string, env: Env): OAuthProvider<Env> {
+  let provider = providers.get(origin);
+  if (!provider) {
+    const rules = redirectRules(env);
+    provider = new OAuthProvider<Env>({
+      apiHandlers: {
+        '/sse': ownerGuarded('sse', MyMCP.serveSSE('/sse') as unknown as ExportedHandler<Env>), // legacy SSE
+        '/mcp': ownerGuarded('streamable-http', MyMCP.serve('/mcp') as unknown as ExportedHandler<Env>), // Streaming HTTP
+      },
+      // Type assertion needed due to Headers type mismatch between Hono and @cloudflare/workers-types
+      // At runtime, Hono's fetch handler is fully compatible with ExportedHandler
+      defaultHandler: makeOAuthConsent(serverConfig) as unknown as ExportedHandler,
+      authorizeEndpoint: '/authorize',
+      tokenEndpoint: '/token',
+      clientRegistrationEndpoint: '/register',
+      resourceMetadata: { resource: `${origin}/` },
+      accessTokenTTL: 60 * 60,
+      refreshTokenTTL: 30 * 24 * 60 * 60,
+      clientRegistrationTTL: 90 * 24 * 60 * 60,
+      clientRegistrationCallback: (options) => checkClientRegistration(rules, options),
+      // Desktop clients such as Cursor register a private-use scheme; the allow-list above decides
+      // which ones are accepted.
+      allowPrivateUseRedirectUris: true,
+    });
+    // Cloudflare routes only the hostnames this Worker serves, but keep the cache bounded anyway.
+    if (providers.size >= 8) providers.clear();
+    providers.set(origin, provider);
+  }
+  return provider;
+}
+
+/**
+ * Whether a registration names only exact hosted callbacks (https, not loopback) from the
+ * allow-list. Hosted clients register from their vendor's servers, so many users share one
+ * address; those registrations get a high limit, everything else a low one.
+ */
+export function hostedOnlyRegistration(body: unknown, rules: string[]): boolean {
+  const uris = (body as { redirect_uris?: unknown } | null)?.redirect_uris;
+  if (!Array.isArray(uris) || uris.length === 0) return false;
+  return uris.every((uri) => {
+    if (typeof uri !== 'string' || !redirectAllowed(uri, rules)) return false;
+    try {
+      const parsed = new URL(uri);
+      return parsed.protocol === 'https:' && !isLoopbackHost(parsed.hostname);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** The per-client limiter for an endpoint, or undefined for endpoints that are not limited. */
+async function limiterFor(request: Request, url: URL, env: Env): Promise<{ limiter: RateLimit; key: string } | undefined> {
+  const client = request.headers.get('cf-connecting-ip') ?? 'unknown';
+  if (url.pathname === '/register' && request.method === 'POST') {
+    let body: unknown = null;
+    try {
+      body = await request.clone().json();
+    } catch {
+      body = null;
+    }
+    if (hostedOnlyRegistration(body, redirectRules(env))) {
+      return env.REGISTER_HOSTED_LIMITER ? { limiter: env.REGISTER_HOSTED_LIMITER, key: `hosted:${client}` } : undefined;
+    }
+    return env.REGISTER_LIMITER ? { limiter: env.REGISTER_LIMITER, key: client } : undefined;
+  }
+  if (env.CONSENT_LIMITER) {
+    if (url.pathname === '/authorize' && request.method === 'GET') return { limiter: env.CONSENT_LIMITER, key: `authorize:${client}` };
+    if (url.pathname === '/approve' && request.method === 'POST') return { limiter: env.CONSENT_LIMITER, key: `approve:${client}` };
+  }
+  return undefined;
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const limit = await limiterFor(request, url, env);
+    if (limit) {
+      const { success } = await limit.limiter.limit({ key: limit.key });
+      if (!success) {
+        return Response.json({ error: 'slow_down', error_description: 'Too many requests.' }, { status: 429 });
+      }
+    }
+    return providerFor(url.origin, env).fetch(request, env, ctx);
   },
-  // Type assertion needed due to Headers type mismatch between Hono and @cloudflare/workers-types
-  // At runtime, Hono's fetch handler is fully compatible with ExportedHandler
-  defaultHandler: makeOAuthConsent(serverConfig) as unknown as ExportedHandler,
-  authorizeEndpoint: '/authorize',
-  tokenEndpoint: '/token',
-  clientRegistrationEndpoint: '/register',
-});
+};

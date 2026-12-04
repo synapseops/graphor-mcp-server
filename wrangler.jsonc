@@ -28,6 +28,32 @@
 			"id": "eaaa45b64cd1409f8c4fa9946684415c"
 		}
 	],
+	"vars": {
+		// Redirect targets accepted at registration, authorization and approval (see src/redirects.ts).
+		"ALLOWED_REDIRECT_URIS": "loopback,https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*,cursor://anysphere.cursor-mcp/oauth/callback,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect",
+		"GRAPHOR_API_BASE_URL": "https://api.graphorlm.com/api/public/v1"
+	},
+	// Per-client limits: dynamic client registration (a low limit for loopback and desktop-scheme
+	// registrations, a high one for hosted clients, which register from their vendor's servers), and
+	// the consent endpoints (/authorize, /approve). Namespace ids are account-wide: keep them unique,
+	// and give a staging Worker its own.
+	"ratelimits": [
+		{
+			"name": "REGISTER_LIMITER",
+			"namespace_id": "730411",
+			"simple": { "limit": 10, "period": 60 }
+		},
+		{
+			"name": "REGISTER_HOSTED_LIMITER",
+			"namespace_id": "730412",
+			"simple": { "limit": 600, "period": 60 }
+		},
+		{
+			"name": "CONSENT_LIMITER",
+			"namespace_id": "730413",
+			"simple": { "limit": 20, "period": 60 }
+		}
+	],
 	"observability": {
 		"enabled": true
 	},
