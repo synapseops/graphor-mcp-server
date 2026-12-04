@@ -10,6 +10,13 @@ declare namespace Cloudflare {
 		OAUTH_KV: KVNamespace;
 		ASSETS: Fetcher;
 		MCP_OBJECT: DurableObjectNamespace<import("./src/index").MyMCP>;
+		ALLOWED_REDIRECT_URIS?: string;
+		GRAPHOR_API_BASE_URL?: string;
+		/** Worker secret: the key of the HMAC that derives grant owner ids. */
+		GRANT_ID_SECRET?: string;
+		REGISTER_LIMITER?: RateLimit;
+		REGISTER_HOSTED_LIMITER?: RateLimit;
+		CONSENT_LIMITER?: RateLimit;
 	}
 }
 interface Env extends Cloudflare.Env {}
