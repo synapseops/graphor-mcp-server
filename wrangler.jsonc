@@ -8,10 +8,9 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2025-03-10",
 	"compatibility_flags": ["nodejs_compat"],
-	// Migrations are applied in order and never edited once deployed. v2 adds GraphorMCP and moves
-	// the MCP_OBJECT binding to it, so the old MyMCP sessions are no longer reachable. Cloudflare
-	// refuses to delete a class while a deployed version still binds it, so the delete (v3, which
-	// drops every stored MyMCP session) ships in the next deploy.
+	// Migrations are applied in order and never edited once deployed. v2 added GraphorMCP and moved
+	// the MCP_OBJECT binding to it; v3 deletes MyMCP and every session it stored (Cloudflare refuses
+	// to delete a class while the deployed version still binds it, hence two deploys).
 	"migrations": [
 		{
 			"new_sqlite_classes": ["MyMCP"],
@@ -20,6 +19,10 @@
 		{
 			"new_sqlite_classes": ["GraphorMCP"],
 			"tag": "v2"
+		},
+		{
+			"deleted_classes": ["MyMCP"],
+			"tag": "v3"
 		}
 	],
 	"durable_objects": {
