@@ -30,7 +30,7 @@ Or manually add it to your MCP client's configuration:
       "command": "npx",
       "args": ["-y", "graphor-mcp@latest"],
       "env": {
-        "GRAPHOR_API_KEY": "grlm_your_api_key_here"
+        "GRAPHOR_API_KEY": "grlm-your_api_key_here"
       }
     }
   }
