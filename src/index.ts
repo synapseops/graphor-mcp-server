@@ -2,12 +2,11 @@ import { makeOAuthConsent } from './app';
 import { isLoopbackHost, redirectAllowed, redirectRules } from './redirects';
 import { McpAgent } from 'agents/mcp';
 import OAuthProvider, { type ClientRegistrationCallbackOptions } from '@cloudflare/workers-oauth-provider';
-import { McpOptions, initMcpServer, newMcpServer, ClientOptions } from 'graphor-mcp/server';
+import { initMcpServer, newMcpServer, ClientOptions } from 'graphor-mcp/server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 type MCPProps = {
   clientProps: ClientOptions;
-  clientConfig: McpOptions;
   /** The grant owner the session was opened for; later requests must carry the same owner. */
   ownerId?: string;
 };
@@ -32,8 +31,14 @@ const serverConfig: ServerConfig = {
   ],
 };
 
+/**
+ * This server cannot read the user's disk: agents upload local files themselves, with
+ * `create_upload` and `finish_upload`. The instructions and the tools both depend on it.
+ */
+const serverOptions = { remoteUploads: true };
+
 export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
-  server: McpServer;
+  server!: McpServer; // set by init()
 
   /**
    * Whether `ownerId` may use this session. A request that names a session can only join one that
@@ -45,11 +50,11 @@ export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
   }
 
   async init() {
-    this.server = await newMcpServer();
+    this.server = await newMcpServer(serverOptions);
     initMcpServer({
       server: this.server,
       clientOptions: this.props?.clientProps,
-      mcpOptions: this.props?.clientConfig,
+      ...serverOptions,
     });
   }
 }
