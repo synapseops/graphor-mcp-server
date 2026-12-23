@@ -69,6 +69,18 @@ Claude Desktop requires using the `mcp-remote` package to connect to remote MCP 
 }
 ```
 
+## Uploading a file from your computer
+
+This server cannot read your disk. An agent that can run shell commands on your computer, such as Claude Code or Cursor, uploads the file itself:
+
+1. Ask it to send the file to Graphor, for example: "Send ~/Documents/report.pdf to Graphor".
+2. It calls `create_upload` and gets a `curl` command. The address in it works for 20 minutes, for that one file, and holds no API key.
+3. It runs the command, then calls `finish_upload` to start the ingestion.
+
+Read the path in the command before you approve it, and do not let your client run every `curl` command without asking: this server cannot check which file an agent uploads.
+
+This works on macOS and Linux. Windows is not supported yet, and Claude.ai in a browser or on a phone cannot send an attached file this way. Any client can still send text, with `ingest_file`.
+
 ## Troubleshooting
 
 If you encounter issues connecting:
