@@ -5,12 +5,12 @@ The Graphor Remote MCP Server lets you connect AI assistants and agentic framewo
 **Server URL:**
 
 ```
-https://mcp.graphor.workers.dev/sse
+https://mcp.graphor.workers.dev/mcp
 ```
 
 > Looking for the local MCP server instead? See the [Local MCP Server](#local-mcp-server) section below or the [graphor-mcp](https://www.npmjs.com/package/graphor-mcp) package.
 
-**Supported clients.** The server completes sign-in only for these redirect targets: Claude (claude.ai, Claude Desktop and mobile through the hosted callback, Claude Code through a local loopback callback), ChatGPT, Cursor, VS Code, and any client that uses a local loopback callback (`localhost`, `127.0.0.1` or `[::1]`). Sign-in asks for your Graphor API key once, checks it, and shows the application and where it returns to: approve only a request you started yourself.
+**Supported clients.** The server completes sign-in only for these redirect targets: Claude (claude.ai, Claude Desktop and mobile through the hosted callback, Claude Code through a local loopback callback), ChatGPT, Cursor, Google Antigravity, VS Code, and any client that uses a local loopback callback (`localhost`, `127.0.0.1` or `[::1]`). Sign-in asks for your Graphor API key once, checks it, and shows the application and where it returns to: approve only a request you started yourself.
 
 ## Local MCP Server
 
@@ -41,7 +41,7 @@ Or manually add it to your MCP client's configuration:
 
 ## Remote MCP Server
 
-For web-based AI clients (e.g. Claude.ai) or agentic frameworks (e.g. LangChain, CrewAI) that cannot run local `npx` processes, use the hosted remote MCP server. Authentication is handled via **OAuth** — a browser window will open for you to log in.
+For web-based AI clients (e.g. Claude.ai) or agentic frameworks (e.g. LangChain, CrewAI) that cannot run local `npx` processes, use the hosted remote MCP server. A browser window opens for you to approve the connection. It asks for a Graphor API key, once; your AI application never sees it.
 
 ### Claude.ai
 
@@ -50,10 +50,10 @@ For web-based AI clients (e.g. Claude.ai) or agentic frameworks (e.g. LangChain,
 3. Set the **Remote MCP server URL** to:
 
 ```
-https://mcp.graphor.workers.dev/sse
+https://mcp.graphor.workers.dev/mcp
 ```
 
-4. You will be redirected to log in through the OAuth flow
+4. A page asks you to approve the connection and for your Graphor API key
 5. Once authenticated, Graphor tools will be available in your conversations
 
 ### Claude Desktop
@@ -65,13 +65,13 @@ Add the following to your Claude Desktop configuration file (Settings > Develope
   "mcpServers": {
     "graphor_api": {
       "command": "npx",
-      "args": ["mcp-remote", "https://mcp.graphor.workers.dev/sse"]
+      "args": ["mcp-remote", "https://mcp.graphor.workers.dev/mcp"]
     }
   }
 }
 ```
 
-When you open Claude Desktop, a browser window will open for you to log in. After authenticating, the Graphor tools will appear in the bottom right of your conversation.
+When you open Claude Desktop, a browser window will open for you to approve the connection. After that, the Graphor tools will appear in the bottom right of your conversation.
 
 ### Cursor
 
@@ -82,7 +82,7 @@ Add the following to your Cursor MCP configuration (Settings > Tools & MCP > New
   "mcpServers": {
     "graphor_api": {
       "command": "npx",
-      "args": ["mcp-remote", "https://mcp.graphor.workers.dev/sse"]
+      "args": ["mcp-remote", "https://mcp.graphor.workers.dev/mcp"]
     }
   }
 }
@@ -90,7 +90,7 @@ Add the following to your Cursor MCP configuration (Settings > Tools & MCP > New
 
 ### Agentic Workflows (LangChain, CrewAI, etc.)
 
-For agentic frameworks that support MCP, connect to the remote server via SSE transport:
+For agentic frameworks that support MCP, connect to the remote server over Streamable HTTP:
 
 **LangChain (Python):**
 
@@ -100,8 +100,8 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 async with MultiServerMCPClient(
     {
         "graphor": {
-            "url": "https://mcp.graphor.workers.dev/sse",
-            "transport": "sse",
+            "url": "https://mcp.graphor.workers.dev/mcp",
+            "transport": "streamable_http",
         }
     }
 ) as client:
@@ -116,8 +116,8 @@ import { MultiServerMCPClient } from "@langchain/mcp-adapters";
 
 const client = new MultiServerMCPClient({
   graphor: {
-    url: "https://mcp.graphor.workers.dev/sse",
-    transport: "sse",
+    url: "https://mcp.graphor.workers.dev/mcp",
+    transport: "http",
   }
 });
 
@@ -129,10 +129,10 @@ const tools = await client.getTools();
 
 ### Any MCP-compatible Client
 
-For any client that supports remote MCP servers via SSE, use the URL:
+For any client that supports remote MCP servers, use the URL:
 
 ```
-https://mcp.graphor.workers.dev/sse
+https://mcp.graphor.workers.dev/mcp
 ```
 
 For clients that only support `stdio` transport, use [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) as a bridge:
@@ -142,7 +142,7 @@ For clients that only support `stdio` transport, use [`mcp-remote`](https://www.
   "mcpServers": {
     "graphor_api": {
       "command": "npx",
-      "args": ["mcp-remote", "https://mcp.graphor.workers.dev/sse"]
+      "args": ["mcp-remote", "https://mcp.graphor.workers.dev/mcp"]
     }
   }
 }
@@ -150,14 +150,14 @@ For clients that only support `stdio` transport, use [`mcp-remote`](https://www.
 
 ## Troubleshooting
 
-If you run into issues connecting, try the following:
+If you run into issues connecting, try the following. If a connector that used to work stops, remove it from your client and add it again: that starts a new approval.
 
 1. **Restart your client** (Claude Desktop, Cursor, etc.)
 
 2. **Test the connection directly** on the command line:
 
 ```bash
-npx mcp-remote https://mcp.graphor.workers.dev/sse
+npx mcp-remote https://mcp.graphor.workers.dev/mcp
 ```
 
 3. **Clear the OAuth cache** if authentication seems stuck:
@@ -210,5 +210,5 @@ The server will be available at [`http://localhost:8787/`](http://localhost:8787
 To test with the [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector):
 
 1. Run `npx @modelcontextprotocol/inspector`
-2. Switch Transport Type to `SSE` and enter `http://localhost:8787/sse`
+2. Switch Transport Type to `Streamable HTTP` and enter `http://localhost:8787/mcp`
 3. Click "Connect" and log in through the OAuth screen

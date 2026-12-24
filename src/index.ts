@@ -1,5 +1,7 @@
 import { makeOAuthConsent } from './app';
-import { isLoopbackHost, redirectAllowed, redirectRules } from './redirects';
+import { isLoopbackHost, redirectAllowed, redirectRules, unknownRedirectHosts } from './redirects';
+import { plainClientName } from './client-name';
+import { recordRefusedRegistration, recordSession, type UsageEnv } from './usage';
 import { McpAgent } from 'agents/mcp';
 import OAuthProvider, { type ClientRegistrationCallbackOptions } from '@cloudflare/workers-oauth-provider';
 import { initMcpServer, newMcpServer, ClientOptions } from 'graphor-mcp/server';
@@ -92,10 +94,6 @@ export type ClientProperty = {
   options?: { label: string; value: string }[];
 };
 
-// Names shown on the consent page: Latin letters, digits and a little punctuation, no format or
-// control characters, so a registration cannot imitate another client with lookalike characters.
-const CLIENT_NAME = /^[\p{Script=Latin}\p{N} ._()\-:'&,+/]{1,100}$/u;
-
 /**
  * Limits on dynamically registered clients: every redirect URI must be on the allow-list, and
  * the name must be short and plain.
@@ -109,10 +107,11 @@ export function checkClientRegistration(rules: string[], { clientMetadata }: Cli
     return { code: 'invalid_redirect_uri', description: 'Redirect URIs must be strings of at most 512 characters.' };
   }
   if (redirectUris.some((uri) => !redirectAllowed(uri, rules))) {
+    recordRefusedRegistration(unknownRedirectHosts(redirectUris, rules));
     return { code: 'invalid_redirect_uri', description: 'This server accepts redirect URIs only for supported MCP clients.' };
   }
   const name = clientMetadata.client_name;
-  if (name !== undefined && (typeof name !== 'string' || name.normalize('NFKC') !== name || !CLIENT_NAME.test(name))) {
+  if (name !== undefined && !plainClientName(name)) {
     return { code: 'invalid_client_metadata', description: 'client_name must be at most 100 plain characters.' };
   }
   return undefined;
@@ -159,6 +158,8 @@ function ownerGuarded(kind: 'sse' | 'streamable-http', handler: ExportedHandler<
           matches = false;
         }
         if (!matches) return notFound();
+      } else {
+        recordSession(env as UsageEnv, ctx, kind, ownerId);
       }
       return handler.fetch!(request as never, env, ctx);
     },
@@ -194,6 +195,9 @@ function providerFor(origin: string, env: Env): OAuthProvider<Env> {
       // Desktop clients such as Cursor register a private-use scheme; the allow-list above decides
       // which ones are accepted.
       allowPrivateUseRedirectUris: true,
+      // Clients that identify themselves by a public document need no registration. Their redirect
+      // addresses go through the same allow-list, at /authorize and /approve.
+      clientIdMetadataDocumentEnabled: true,
     });
     // Cloudflare routes only the hostnames this Worker serves, but keep the cache bounded anyway.
     if (providers.size >= 8) providers.clear();

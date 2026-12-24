@@ -18,7 +18,12 @@ export const DEFAULT_REDIRECT_RULES = [
   'https://claude.ai/api/mcp/auth_callback',
   'https://chatgpt.com/connector_platform_oauth_redirect',
   'https://chatgpt.com/connector/oauth/*',
+  // Cursor registers all of its addresses in one request, so one missing here refuses every sign-in.
   'cursor://anysphere.cursor-mcp/oauth/callback',
+  'https://www.cursor.com/agents/mcp/oauth/callback',
+  'https://www.cursor.com/bot/mcp/oauth/callback',
+  'https://antigravity.google/oauth-callback',
+  'https://antigravity.google.com/oauth/callback',
   'https://vscode.dev/redirect',
   'https://insiders.vscode.dev/redirect',
 ];
@@ -61,6 +66,24 @@ export function redirectAllowed(uri: string, rules: string[]): boolean {
     if (uri === rule) return true;
   }
   return false;
+}
+
+/**
+ * The hosts of the addresses that are not on the list, for the log: never a path or a query. A
+ * private-use scheme is given as the scheme.
+ */
+export function unknownRedirectHosts(uris: string[], rules: string[]): string[] {
+  const hosts = uris
+    .filter((uri) => !redirectAllowed(uri, rules))
+    .map((uri) => {
+      try {
+        const parsed = new URL(uri);
+        return (parsed.host || parsed.protocol).slice(0, 100);
+      } catch {
+        return 'invalid';
+      }
+    });
+  return [...new Set(hosts)];
 }
 
 /** The form-action source that lets the consent page's form follow the redirect to this URI. */
