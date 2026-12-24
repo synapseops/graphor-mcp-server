@@ -57,7 +57,7 @@ export const homeContent = async (req: Request): Promise<HtmlEscapedString> => {
   const origin = new URL(req.url).origin;
   const res = await env.ASSETS.fetch(`${origin}/home.md`);
   let markdown = await res.text();
-  markdown = markdown.replaceAll('{{cloudflareWorkerUrl}}', origin + '/sse');
+  markdown = markdown.replaceAll('{{cloudflareWorkerUrl}}', origin + '/mcp');
   const content = await marked(markdown);
   return html` <div class="max-w-4xl mx-auto markdown">${raw(content)}</div> `;
 };

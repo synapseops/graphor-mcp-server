@@ -3,6 +3,7 @@ import { layout, homeContent, renderConsentScreen, renderErrorContent } from './
 import { AuthorizationError, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { ServerConfig } from '.';
 import { formActionSource, redirectAllowed, redirectRules } from './redirects';
+import { plainClientName } from './client-name';
 
 export type Bindings = Env & {
   OAUTH_PROVIDER: OAuthHelpers;
@@ -107,6 +108,11 @@ export function makeOAuthConsent(config: ServerConfig) {
     if (!oauthReqInfo.codeChallenge || oauthReqInfo.codeChallengeMethod !== 'S256') {
       return c.redirect(authorizationErrorRedirect(oauthReqInfo, 'invalid_request', 'PKCE with S256 is required.'), 302);
     }
+    // A client that signs in by its metadata document never went through registration, where names are
+    // checked. One that is not plain is replaced by the domain, which the client cannot choose freely.
+    if (!plainClientName(description.clientName)) {
+      description = { ...description, clientName: description.clientDomain ?? 'An application without a valid name' };
+    }
     c.set('formAction', formActionSource(oauthReqInfo.redirectUri));
     const transaction = await c.env.OAUTH_PROVIDER.beginConsent(oauthReqInfo);
     const response = await c.html(layout(renderConsentScreen(config, description, transaction.handle), 'Authorization', config));
@@ -175,6 +181,8 @@ export function makeOAuthConsent(config: ServerConfig) {
       userId,
       metadata: {},
       scope: approved.request.scope,
+      // A second connection of the same client does not end the first one.
+      revokeExistingGrants: false,
       props: {
         clientProps,
         ownerId: userId,

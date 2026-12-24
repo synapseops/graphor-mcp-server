@@ -7,7 +7,9 @@
 	"name": "mcp",
 	"main": "src/index.ts",
 	"compatibility_date": "2025-03-10",
-	"compatibility_flags": ["nodejs_compat"],
+	// global_fetch_strictly_public: the OAuth library fetches client metadata documents (CIMD) from
+	// addresses that clients choose, so the Worker must not reach private ones. CIMD is off without it.
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
 	// Migrations are applied in order and never edited once deployed. v2 added GraphorMCP and moved
 	// the MCP_OBJECT binding to it; v3 deletes MyMCP and every session it stored (Cloudflare refuses
 	// to delete a class while the deployed version still binds it, hence two deploys).
@@ -41,7 +43,7 @@
 	],
 	"vars": {
 		// Redirect targets accepted at registration, authorization and approval (see src/redirects.ts).
-		"ALLOWED_REDIRECT_URIS": "loopback,https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*,cursor://anysphere.cursor-mcp/oauth/callback,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect",
+		"ALLOWED_REDIRECT_URIS": "loopback,https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*,cursor://anysphere.cursor-mcp/oauth/callback,https://www.cursor.com/agents/mcp/oauth/callback,https://www.cursor.com/bot/mcp/oauth/callback,https://antigravity.google/oauth-callback,https://antigravity.google.com/oauth/callback,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect",
 		"GRAPHOR_API_BASE_URL": "https://api.graphorlm.com/api/public/v1"
 	},
 	// Per-client limits: dynamic client registration (a low limit for loopback and desktop-scheme
@@ -63,6 +65,13 @@
 			"name": "CONSENT_LIMITER",
 			"namespace_id": "730413",
 			"simple": { "limit": 20, "period": 60 }
+		}
+	],
+	// One data point for each session a client opens (src/usage.ts): which client, over which transport.
+	"analytics_engine_datasets": [
+		{
+			"binding": "USAGE",
+			"dataset": "mcp_usage"
 		}
 	],
 	"observability": {
