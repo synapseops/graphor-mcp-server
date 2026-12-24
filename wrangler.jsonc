@@ -44,7 +44,12 @@
 	"vars": {
 		// Redirect targets accepted at registration, authorization and approval (see src/redirects.ts).
 		"ALLOWED_REDIRECT_URIS": "loopback,https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*,cursor://anysphere.cursor-mcp/oauth/callback,https://www.cursor.com/agents/mcp/oauth/callback,https://www.cursor.com/bot/mcp/oauth/callback,https://antigravity.google/oauth-callback,https://antigravity.google.com/oauth/callback,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect",
-		"GRAPHOR_API_BASE_URL": "https://api.graphorlm.com/api/public/v1"
+		"GRAPHOR_API_BASE_URL": "https://api.graphorlm.com/api/public/v1",
+		// What the consent page offers: "key" (an API key), "account" (sign in to Graphor) or "both". The
+		// account needs the CONNECT_SECRET secret, and a server that the API knows.
+		"SIGN_IN": "key",
+		"APP_URL": "https://app.graphorlm.com",
+		"CONNECT_API_URL": "https://api.graphorlm.com/api/v1/app-connections"
 	},
 	// Per-client limits: dynamic client registration (a low limit for loopback and desktop-scheme
 	// registrations, a high one for hosted clients, which register from their vendor's servers), and

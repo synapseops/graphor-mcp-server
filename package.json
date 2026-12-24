@@ -3,12 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit && npm test && npm run test:local",
+    "deploy": "tsc --noEmit && npm test && wrangler deploy",
     "dev": "wrangler dev",
     "format": "biome format --write",
     "lint:fix": "biome lint --fix",
     "start": "wrangler dev",
     "test": "node --experimental-strip-types --no-warnings --test src/*.test.mts",
+    "test:local": "node --test tests/sign-in.local.mjs",
     "cf-typegen": "wrangler types"
   },
   "devDependencies": {
@@ -22,7 +24,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.33.0",
-    "graphor-mcp": "0.29.1",
+    "graphor-mcp": "0.30.0",
     "hono": "^4.11.7",
     "zod": "4.6.7"
   }

@@ -5,6 +5,7 @@ import { marked } from 'marked';
 import type { ConsentDescription } from '@cloudflare/workers-oauth-provider';
 import { env } from 'cloudflare:workers';
 import { ServerConfig, ClientProperty } from '.';
+import { logoOf } from './connect';
 
 export const layout = (
   content: HtmlEscapedString | Promise<HtmlEscapedString> | string,
@@ -19,34 +20,53 @@ export const layout = (
       <meta name="referrer" content="no-referrer" />
       <title>${title} - ${config.orgName} MCP server</title>
       <style>
-        body { margin: 0; background: #f9fafb; color: #1f2937; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; line-height: 1.6; display: flex; flex-direction: column; min-height: 100vh; }
-        main { flex: 1; width: 100%; max-width: 56rem; margin: 0 auto; padding: 2rem 1rem 3rem; box-sizing: border-box; }
-        footer { background: #f3f4f6; padding: 1.5rem 1rem; text-align: center; color: #4b5563; }
-        .card { max-width: 28rem; margin: 0 auto; background: #fff; padding: 2rem; border-radius: 0.5rem; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1); }
-        .card h1 { font-size: 1.5rem; margin: 0 0 1rem; }
-        .client { background: #f3f4f6; border-radius: 0.375rem; padding: 0.75rem 1rem; margin: 1rem 0; }
-        .client dt { font-size: 0.8rem; color: #6b7280; text-transform: uppercase; letter-spacing: 0.04em; }
-        .client dd { margin: 0 0 0.5rem; font-weight: 600; word-break: break-all; }
-        .warning { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 0.75rem 1rem; margin: 1rem 0; }
-        label { display: block; font-size: 0.875rem; font-weight: 500; margin-bottom: 0.25rem; }
-        input, select { width: 100%; box-sizing: border-box; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.375rem; font-size: 1rem; }
-        button { width: 100%; padding: 0.75rem 1rem; border-radius: 0.375rem; font-size: 1rem; font-weight: 500; cursor: pointer; margin-top: 0.75rem; }
-        button.primary { background: #3498db; color: #fff; border: 0; }
-        button.secondary { background: #fff; color: #374151; border: 1px solid #d1d5db; }
+        @font-face { font-family: Onest; src: url('/brand/onest-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #fafafa; color: #4a4058; font-family: Onest, system-ui, sans-serif; font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+        main { width: 100%; max-width: 56rem; margin: 0 auto; padding: 32px 16px 48px; }
+        main.consent { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .logo { height: 22px; width: auto; margin-bottom: 24px; }
+        .card { width: 100%; max-width: 440px; background: #fff; border: 1px solid #e4e1e9; border-radius: 16px; overflow: hidden; }
+        .card h1 { font-size: 23px; line-height: 1.2; font-weight: 600; color: #221a2e; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+        .head { padding: 32px 24px 24px; text-align: center; }
+        .pair { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 16px; color: #a99fb5; }
+        .tile { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px; border: 1px solid #e4e1e9; background: #fff; color: #221a2e; font-size: 17px; font-weight: 600; }
+        .tile img { width: 26px; height: 26px; }
+        .tile img.full { width: 100%; height: 100%; }
+        .tile.own { background: #f9eff3; border-color: #f9eff3; }
+        .tile.own img { width: auto; height: 22px; }
+        .facts { margin: 8px 0 0; color: #6e6279; font-size: 12px; }
+        .facts b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 400; color: #4a4058; overflow-wrap: anywhere; }
+        .body { border-top: 1px solid #e4e1e9; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+        .body p { margin: 0; }
+        .warning { background: #fdf8ec; color: #8a5300; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 500; }
+        details { font-size: 12px; color: #6e6279; }
+        summary { cursor: pointer; }
+        details code { display: block; margin-top: 4px; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+        label { display: block; font-size: 13px; font-weight: 500; color: #5c5169; margin-bottom: 4px; }
+        input, select { width: 100%; height: 36px; padding: 0 12px; border: 1px solid #e4e1e9; border-radius: 8px; font: inherit; color: #221a2e; background: #fff; }
+        .actions { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; }
+        button { height: 36px; border-radius: 8px; font: 500 13px/1 Onest, system-ui, sans-serif; cursor: pointer; padding: 0 12px; white-space: nowrap; }
+        button.primary { background: #9b2587; color: #fff; border: 1px solid #9b2587; }
+        button.secondary { background: #fff; color: #221a2e; border: 1px solid #e4e1e9; }
+        input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid #9b2587; outline-offset: 2px; }
+        .other { text-align: center; font-size: 12px; }
+        a { color: #9b2587; }
         .markdown h1 { font-size: 2.25rem; margin-bottom: 1rem; line-height: 1.2; }
         .markdown h2 { font-size: 1.5rem; margin: 1.5rem 0 0.75rem; }
         .markdown h3 { font-size: 1.25rem; margin: 1.25rem 0 0.5rem; }
-        .markdown p, .markdown li { font-size: 1.125rem; color: #4a5568; }
-        .markdown a { color: #3498db; text-decoration: none; }
-        .markdown pre { background: #f7fafc; padding: 1rem; border-radius: 0.375rem; overflow-x: auto; }
+        .markdown p, .markdown li { font-size: 1rem; }
+        .markdown a { color: #9b2587; text-decoration: none; }
+        .markdown pre { background: #f4f2f6; padding: 1rem; border-radius: 0.375rem; overflow-x: auto; }
         .markdown code { font-family: monospace; font-size: 0.875rem; }
       </style>
     </head>
     <body>
-      <main>${content}</main>
-      <footer>
-        <p>&copy; ${new Date().getFullYear()} ${config.orgName}. All rights reserved.</p>
-      </footer>
+      <main class="${title === 'Authorization' ? 'consent' : ''}">
+        <img class="logo" src="/brand/graphor-logo.webp" alt="${config.orgName}" />
+        ${content}
+      </main>
     </body>
   </html>
 `;
@@ -64,17 +84,33 @@ export const homeContent = async (req: Request): Promise<HtmlEscapedString> => {
 
 export const renderErrorContent = (message: string) => html`
   <div class="card">
-    <h1>Authorization failed</h1>
-    <p>${message}</p>
-    <p>Start again from your MCP client.</p>
+    <div class="head">
+      <h1>Not connected</h1>
+      <p class="facts">${message}</p>
+    </div>
   </div>
 `;
+
+export type ConsentChoices = {
+  /** The page asks for an API key instead of sending the user to sign in. */
+  useKey: boolean;
+  /** This page again with the key field, while keys are still offered. */
+  keyAddress?: string;
+  /** The page's own query, for another try. */
+  query: string;
+  retry: boolean;
+};
 
 /**
  * The consent page. Every value in `description` may come from the client (dynamic
  * registration), so it is only ever interpolated through `html`, which escapes it.
  */
-export const renderConsentScreen = (config: ServerConfig, description: ConsentDescription, handle: string) => {
+export const renderConsentScreen = (
+  config: ServerConfig,
+  description: ConsentDescription,
+  handle: string,
+  { useKey, keyAddress, query, retry }: ConsentChoices,
+) => {
   const renderField = (field: ClientProperty) => {
     if (field.type === 'select' && field.options) {
       return html`
@@ -104,34 +140,47 @@ export const renderConsentScreen = (config: ServerConfig, description: ConsentDe
     `;
   };
 
+  const logo = logoOf(description);
+  // OpenAI's file carries its clear space inside, so it fills the tile.
+  const tile = logo ? html`<img class="${logo.includes('openai') ? 'full' : ''}" src="${logo}" alt="" />` : [...description.clientName][0]?.toUpperCase();
+  const verified = description.clientDomain && description.clientDomain !== description.redirectHost;
+
   return html`
     <div class="card">
-      <h1>Connect an application to ${config.orgName}</h1>
-      <p>An application is asking for access to your ${config.orgName} account through this MCP server.</p>
-      <dl class="client">
-        <dt>Application</dt>
-        <dd>${description.clientName}</dd>
-        ${description.clientDomain ? html`<dt>Verified domain</dt><dd>${description.clientDomain}</dd>` : ''}
-        <dt>Access will be sent to</dt>
-        <dd>${description.redirectHost}</dd>
-        <dt>Redirect address</dt>
-        <dd>${description.redirectUri}</dd>
-      </dl>
-      ${description.redirectIsLoopback ?
-        html`<div class="warning">
-          This address is on your own computer. Any program running on it could receive the access.
-          Continue only if you started this connection from a local MCP client.
-        </div>`
-      : ''}
-      <div class="warning">
-        Only continue if you started this connection yourself and recognise the application and the
-        address above. Anyone who receives this access can read and change your ${config.orgName} data.
+      <div class="head">
+        <div class="pair" aria-hidden="true">
+          <span class="tile">${tile}</span><span>&#8644;</span
+          ><span class="tile own"><img src="/brand/graphor-symbol.svg" alt="" /></span>
+        </div>
+        <h1>Connect ${description.clientName} to ${config.orgName}</h1>
+        <p class="facts">
+          Access goes to <b>${description.redirectHost}</b>
+          ${verified ? html`<br />Application of <b>${description.clientDomain}</b>` : ''}
+        </p>
       </div>
-      <form action="/approve" method="POST">
+      <form class="body" action="/approve" method="POST">
+        ${retry ? html`<p role="alert">This is taking longer than usual. Continue again. If it repeats, check that this browser accepts cookies.</p>` : ''}
+        <!-- Enter presses a form's first button: this one, and not Cancel. -->
+        <button type="submit" name="action" value="${useKey ? 'approve' : 'account'}" hidden tabindex="-1"></button>
         <input type="hidden" name="handle" value="${handle}" />
-        ${config.clientProperties.map(renderField)}
-        <button type="submit" name="action" value="approve" class="primary">Approve</button>
-        <button type="submit" name="action" value="deny" class="secondary" formnovalidate>Deny</button>
+        <input type="hidden" name="query" value="${query}" />
+        ${useKey ? config.clientProperties.map(renderField) : html`<p>Next, you sign in to ${config.orgName} and choose what to share.</p>`}
+        <div class="warning">
+          ${description.redirectIsLoopback ?
+            html`This address is on your own computer, and any program running on it could receive the access. `
+          : ''}Continue only if you started this connection yourself.${useKey ? html` Whoever receives it can read and change your ${config.orgName} data.` : ''}
+        </div>
+        <details>
+          <summary>Technical details</summary>
+          <code>${description.redirectUri}</code>
+        </details>
+        <div class="actions">
+          <button type="submit" name="action" value="deny" class="secondary" formnovalidate>Cancel</button>
+          <button type="submit" name="action" value="${useKey ? 'approve' : 'account'}" class="primary">
+            ${useKey ? 'Approve' : `Continue with ${config.orgName}`}
+          </button>
+        </div>
+        ${keyAddress ? html`<div class="other"><a href="${keyAddress}">Use an API key instead</a></div>` : ''}
       </form>
     </div>
   `;
