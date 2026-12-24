@@ -14,6 +14,12 @@ declare namespace Cloudflare {
 		GRAPHOR_API_BASE_URL?: string;
 		/** Worker secret: the key of the HMAC that derives grant owner ids. */
 		GRANT_ID_SECRET?: string;
+		/** Sign-in with a Graphor account (src/connect.ts). */
+		SIGN_IN?: string;
+		APP_URL?: string;
+		CONNECT_API_URL?: string;
+		/** Worker secret: proves to the API which server is asking. */
+		CONNECT_SECRET?: string;
 		REGISTER_LIMITER?: RateLimit;
 		REGISTER_HOSTED_LIMITER?: RateLimit;
 		CONSENT_LIMITER?: RateLimit;

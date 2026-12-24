@@ -1,17 +1,21 @@
-import { makeOAuthConsent } from './app';
+import { DEFAULT_API_BASE_URL, makeOAuthConsent } from './app';
 import { isLoopbackHost, redirectAllowed, redirectRules, unknownRedirectHosts } from './redirects';
 import { plainClientName } from './client-name';
+import { type AccountProps, isAccountProps, onTokenExchange, sessionOptions } from './connect';
 import { recordRefusedRegistration, recordSession, type UsageEnv } from './usage';
 import { McpAgent } from 'agents/mcp';
-import OAuthProvider, { type ClientRegistrationCallbackOptions } from '@cloudflare/workers-oauth-provider';
+import OAuthProvider, { getOAuthApi, type ClientRegistrationCallbackOptions, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { initMcpServer, newMcpServer, ClientOptions } from 'graphor-mcp/server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-type MCPProps = {
+/** A session's approval: an API key that the user pasted, or a connection to their account. */
+type KeyProps = {
   clientProps: ClientOptions;
   /** The grant owner the session was opened for; later requests must carry the same owner. */
   ownerId?: string;
 };
+
+type MCPProps = KeyProps | AccountProps;
 
 /**
  * The information displayed on the OAuth consent screen
@@ -52,12 +56,30 @@ export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
   }
 
   async init() {
+    const props = this.props;
+    if (isAccountProps(props)) {
+      const options = { ...serverOptions, ...sessionOptions(props, this.env.GRAPHOR_API_BASE_URL ?? DEFAULT_API_BASE_URL) };
+      this.server = await newMcpServer(options);
+      initMcpServer({ server: this.server, ...options, onConnectionEnded: () => this.ctx.waitUntil(this.forget(props)) });
+      return;
+    }
     this.server = await newMcpServer(serverOptions);
     initMcpServer({
       server: this.server,
-      clientOptions: this.props?.clientProps,
+      clientOptions: { baseURL: this.env.GRAPHOR_API_BASE_URL ?? DEFAULT_API_BASE_URL, ...props?.clientProps },
       ...serverOptions,
     });
+  }
+
+  /** The user ended the connection in Graphor: its approval ends here too, so the client signs in again. */
+  private async forget({ ownerId, grantId }: AccountProps): Promise<void> {
+    if (!grantId) return;
+    try {
+      await getOAuthApi(providerOptions('https://localhost', this.env), this.env).revokeGrant(grantId, ownerId);
+      console.log(JSON.stringify({ event: 'connection_ended', connection: ownerId }));
+    } catch {
+      console.warn(JSON.stringify({ event: 'connection_not_forgotten', connection: ownerId }));
+    }
   }
 }
 
@@ -175,8 +197,17 @@ const providers = new Map<string, OAuthProvider<Env>>();
 function providerFor(origin: string, env: Env): OAuthProvider<Env> {
   let provider = providers.get(origin);
   if (!provider) {
-    const rules = redirectRules(env);
-    provider = new OAuthProvider<Env>({
+    provider = new OAuthProvider<Env>(providerOptions(origin, env));
+    // Cloudflare routes only the hostnames this Worker serves, but keep the cache bounded anyway.
+    if (providers.size >= 8) providers.clear();
+    providers.set(origin, provider);
+  }
+  return provider;
+}
+
+function providerOptions(origin: string, env: Env): OAuthProviderOptions<Env> {
+  const rules = redirectRules(env);
+  return {
       apiHandlers: {
         '/sse': ownerGuarded('sse', GraphorMCP.serveSSE('/sse') as unknown as ExportedHandler<Env>), // legacy SSE
         '/mcp': ownerGuarded('streamable-http', GraphorMCP.serve('/mcp') as unknown as ExportedHandler<Env>), // Streaming HTTP
@@ -198,12 +229,8 @@ function providerFor(origin: string, env: Env): OAuthProvider<Env> {
       // Clients that identify themselves by a public document need no registration. Their redirect
       // addresses go through the same allow-list, at /authorize and /approve.
       clientIdMetadataDocumentEnabled: true,
-    });
-    // Cloudflare routes only the hostnames this Worker serves, but keep the cache bounded anyway.
-    if (providers.size >= 8) providers.clear();
-    providers.set(origin, provider);
-  }
-  return provider;
+      tokenExchangeCallback: (options) => onTokenExchange(options),
+  };
 }
 
 /**
@@ -243,6 +270,7 @@ async function limiterFor(request: Request, url: URL, env: Env): Promise<{ limit
   if (env.CONSENT_LIMITER) {
     if (url.pathname === '/authorize' && request.method === 'GET') return { limiter: env.CONSENT_LIMITER, key: `authorize:${client}` };
     if (url.pathname === '/approve' && request.method === 'POST') return { limiter: env.CONSENT_LIMITER, key: `approve:${client}` };
+    if (url.pathname === '/callback' && request.method === 'GET') return { limiter: env.CONSENT_LIMITER, key: `callback:${client}` };
   }
   return undefined;
 }

@@ -182,6 +182,8 @@ You can deploy your own instance of this server to Cloudflare Workers.
 npm ci
 ```
 
+   `npm run check` runs the type check, the unit tests and a whole sign-in against a local server.
+
    To ship a newer `graphor-mcp`, run `npm install graphor-mcp@latest` and commit `package.json` and `package-lock.json`.
 
 2. Create the KV namespace:
@@ -197,6 +199,18 @@ npx wrangler@latest kv namespace create remote-mcp-server-oauth-kv
 ```bash
 npm run deploy
 ```
+
+### Sign-in
+
+The `SIGN_IN` variable in `wrangler.jsonc` says what the approval page asks for:
+
+| `SIGN_IN` | The page |
+|---|---|
+| `key` (the default) | asks for a Graphor API key |
+| `account` | sends the user to Graphor, where they sign in and choose the projects to share |
+| `both` | the same as `account`, with a link to use an API key instead |
+
+`account` and `both` also need `APP_URL`, `CONNECT_API_URL` and the `CONNECT_SECRET` secret (`npx wrangler secret put CONNECT_SECRET`), and work only on a server that Graphor knows. Without them, `both` asks for a key and `account` answers that the server is not configured. Connections that already exist keep working when the variable changes.
 
 ### Local development
 
