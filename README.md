@@ -10,7 +10,7 @@ https://mcp.graphor.workers.dev/mcp
 
 > Looking for the local MCP server instead? See the [Local MCP Server](#local-mcp-server) section below or the [graphor-mcp](https://www.npmjs.com/package/graphor-mcp) package.
 
-**Supported clients.** The server completes sign-in only for these redirect targets: Claude (claude.ai, Claude Desktop and mobile through the hosted callback, Claude Code through a local loopback callback), ChatGPT, Cursor, Google Antigravity, VS Code, and any client that uses a local loopback callback (`localhost`, `127.0.0.1` or `[::1]`). Sign-in asks for your Graphor API key once, checks it, and shows the application and where it returns to: approve only a request you started yourself.
+**Supported clients.** The server completes sign-in only for these redirect targets: Claude (claude.ai, Claude Desktop and mobile through the hosted callback, Claude Code through a local loopback callback), ChatGPT, Cursor, Google Antigravity, VS Code, and any client that uses a local loopback callback (`localhost`, `127.0.0.1` or `[::1]`). The page shows the application and where it returns to: approve only a request you started yourself.
 
 ## Local MCP Server
 
@@ -41,7 +41,7 @@ Or manually add it to your MCP client's configuration:
 
 ## Remote MCP Server
 
-For web-based AI clients (e.g. Claude.ai) or agentic frameworks (e.g. LangChain, CrewAI) that cannot run local `npx` processes, use the hosted remote MCP server. A browser window opens for you to approve the connection. It asks for a Graphor API key, once; your AI application never sees it.
+For web-based AI clients (e.g. Claude.ai) or agentic frameworks (e.g. LangChain, CrewAI) that cannot run local `npx` processes, use the hosted remote MCP server. A browser window opens the first time: you sign in to Graphor and choose the projects to share, and whether the application may change them. Your AI application never sees your password or an API key. You can see and end each connection in your Graphor account, under **Connected apps**. The same page also takes an API key, if you prefer.
 
 ### Claude.ai
 
@@ -53,7 +53,7 @@ For web-based AI clients (e.g. Claude.ai) or agentic frameworks (e.g. LangChain,
 https://mcp.graphor.workers.dev/mcp
 ```
 
-4. A page asks you to approve the connection and for your Graphor API key
+4. A page asks you to approve the connection. Continue with Graphor, sign in, and choose what to share
 5. Once authenticated, Graphor tools will be available in your conversations
 
 ### Claude Desktop
@@ -206,7 +206,7 @@ The `SIGN_IN` variable in `wrangler.jsonc` says what the approval page asks for:
 
 | `SIGN_IN` | The page |
 |---|---|
-| `key` (the default) | asks for a Graphor API key |
+| `key` (the default when it is not set) | asks for a Graphor API key |
 | `account` | sends the user to Graphor, where they sign in and choose the projects to share |
 | `both` | the same as `account`, with a link to use an API key instead |
 

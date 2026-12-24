@@ -47,7 +47,7 @@
 		"GRAPHOR_API_BASE_URL": "https://api.graphorlm.com/api/public/v1",
 		// What the consent page offers: "key" (an API key), "account" (sign in to Graphor) or "both". The
 		// account needs the CONNECT_SECRET secret, and a server that the API knows.
-		"SIGN_IN": "key",
+		"SIGN_IN": "both",
 		"APP_URL": "https://app.graphorlm.com",
 		"CONNECT_API_URL": "https://api.graphorlm.com/api/v1/app-connections"
 	},
