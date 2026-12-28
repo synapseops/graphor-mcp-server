@@ -8,6 +8,8 @@ The Graphor Remote MCP Server lets you connect AI assistants and agentic framewo
 https://mcp.graphor.workers.dev/mcp
 ```
 
+It speaks the current protocol (2026-07-28) and the ones from 2025, and keeps no session: each request carries its own approval. `/sse`, the address of an older protocol, is deprecated: it still works, with the tools of `graphor-mcp` 0.30.
+
 > Looking for the local MCP server instead? See the [Local MCP Server](#local-mcp-server) section below or the [graphor-mcp](https://www.npmjs.com/package/graphor-mcp) package.
 
 **Supported clients.** The server completes sign-in only for these redirect targets: Claude (claude.ai, Claude Desktop and mobile through the hosted callback, Claude Code through a local loopback callback), ChatGPT, Cursor, Google Antigravity, VS Code, and any client that uses a local loopback callback (`localhost`, `127.0.0.1` or `[::1]`). The page shows the application and where it returns to: approve only a request you started yourself.
@@ -182,9 +184,9 @@ You can deploy your own instance of this server to Cloudflare Workers.
 npm ci
 ```
 
-   `npm run check` runs the type check, the unit tests and a whole sign-in against a local server.
+   `npm run check` runs the type check, the unit tests, and a whole sign-in with the official clients of each protocol against a local server.
 
-   To ship a newer `graphor-mcp`, run `npm install graphor-mcp@latest` and commit `package.json` and `package-lock.json`.
+   To ship a newer `graphor-mcp`, run `npm install --save-exact graphor-mcp@latest` and commit `package.json` and `package-lock.json`. `graphor-mcp-v1` stays at 0.30.0: it serves `/sse` only.
 
 2. Create the KV namespace:
 
@@ -211,6 +213,15 @@ The `SIGN_IN` variable in `wrangler.jsonc` says what the approval page asks for:
 | `both` | the same as `account`, with a link to use an API key instead |
 
 `account` and `both` also need `APP_URL`, `CONNECT_API_URL` and the `CONNECT_SECRET` secret (`npx wrangler secret put CONNECT_SECRET`), and work only on a server that Graphor knows. Without them, `both` asks for a key and `account` answers that the server is not configured. Connections that already exist keep working when the variable changes.
+
+### What a server without sessions changes
+
+- **A client that closes the connection ends this server's call to Graphor** within about 10 seconds. A client of the 2025 protocols that only sends a cancel message, and keeps the connection open, does not: the message arrives in another request, which knows nothing of the first.
+- **Going back to a version with sessions** makes the clients that connected meanwhile fail until their users connect again: the older code asks for a session id that they never got.
+
+### Web pages that may call the server
+
+A page in a browser may call `/mcp` only from this server's own address, `localhost`, or a host in `ALLOWED_ORIGIN_HOSTS`. Programs that send no `Origin` header are not affected.
 
 ### Local development
 

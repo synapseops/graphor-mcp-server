@@ -1,4 +1,4 @@
-// The whole account sign-in, against this server under `wrangler dev` and a stand-in for the API.
+// The whole account sign-in, and the protocols that clients speak, against this server under `wrangler dev` and a stand-in for the API.
 // Nothing leaves this computer.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -8,6 +8,10 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { Client as CurrentClient, StreamableHTTPClientTransport as CurrentHttp } from '@modelcontextprotocol/client';
+import { Client as OldClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StreamableHTTPClientTransport as OldHttp } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const PORT = Number(process.env.TEST_PORT ?? 18790);
 const SERVER = `http://localhost:${PORT}`;
@@ -37,11 +41,18 @@ const standIn = http.createServer(async (req, res) => {
   }
   const credential = req.headers.authorization?.replace('Bearer ', '');
   if (api.ended.has(credential)) return send(401, { detail: 'no', code: 'connection.revoked' });
+  if (api.slow && /ask-sources|run-extraction/.test(req.url)) {
+    res.on('close', () => (call.hungUp = !res.writableEnded));
+    if (api.slow !== true) setTimeout(() => send(200, { answer: 'At last.' }), api.slow);
+    return;
+  }
   if (req.url === '/public/connection') return send(200, { access: 'write', projects: [{ id: P1, name: 'One' }, { id: P2, name: 'Two' }] });
   return send(200, []);
 });
 
 let server;
+let logged = '';
+const events = (name) => logged.split('\n').filter((line) => line.includes(`"event":"${name}"`));
 const state = mkdtempSync(join(tmpdir(), 'sign-in-'));
 before(async () => {
   await new Promise((resolve) => standIn.listen(0, '127.0.0.1', resolve));
@@ -58,8 +69,12 @@ before(async () => {
     process.execPath,
     ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--port', `${PORT}`, '--inspector-port', '0', '--persist-to', state]
       .concat(Object.entries(vars).flatMap(([name, value]) => ['--var', `${name}:${value}`])),
-    { stdio: 'ignore', env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, detached: true },
+    { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, detached: true },
   );
+  server.stdout.on('data', (chunk) => {
+    logged += chunk;
+    if (process.env.TEST_LOG) process.stdout.write(chunk);
+  });
   for (let i = 0; ; i++) {
     if (await fetch(SERVER).then((r) => r.ok, () => false)) break;
     assert.ok(i < 120, 'the server did not start');
@@ -187,12 +202,64 @@ test('several projects, read only', async () => {
   assert.equal(api.calls[0].headers['x-graphor-project'], P2);
 });
 
-test('a session belongs to its own connection, also for the same user', async () => {
+test('no session is kept: each request is served by its own approval, whatever session it names', async () => {
   const one = await signIn();
   const two = await signIn();
   const { session } = await start(one.access_token);
-  assert.equal((await rpc(two.access_token, 'tools/list', {}, session)).status, 404);
-  assert.equal((await rpc(one.access_token, 'tools/list', {}, session)).status, 200);
+  assert.equal(session, null);
+  for (const { access_token: token } of [one, two]) {
+    api.calls = [];
+    assert.equal((await rpc(token, 'tools/call', { name: 'list_sources', arguments: {} }, 'a-session-of-before')).status, 200);
+    assert.equal(api.calls.length, 1);
+    api.last = [...(api.last ?? []), api.calls[0].headers.authorization];
+  }
+  assert.notEqual(api.last[0], api.last[1]);
+  assert.equal((await rpc('not-a-token', 'tools/list', {})).status, 401);
+  for (const method of ['GET', 'DELETE']) {
+    const response = await fetch(`${SERVER}/mcp`, { method, headers: { authorization: `Bearer ${one.access_token}`, accept: 'text/event-stream' } });
+    assert.equal(response.status, 405, method);
+  }
+});
+
+test('a session of /sse belongs to its own connection, also for the same user', async () => {
+  const one = await signIn();
+  const two = await signIn();
+  const stream = await fetch(`${SERVER}/sse`, { headers: { authorization: `Bearer ${one.access_token}`, accept: 'text/event-stream' } });
+  const reader = stream.body.getReader();
+  const address = /data: (\S+)/.exec(new TextDecoder().decode((await reader.read()).value))[1];
+  const send = (token, path) =>
+    fetch(SERVER + path, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    }).then((r) => r.status);
+  assert.equal(await send(two.access_token, address), 404);
+  assert.equal(await send(one.access_token, address), 202);
+  assert.equal(await send(one.access_token, address.replace(/sessionId=.*/, 'sessionId=nobody')), 404);
+  await reader.cancel();
+});
+
+test('a connection is counted once a day for each application, whatever it asks', async () => {
+  const { access_token: token } = await signIn();
+  const before = events('mcp_use').length;
+  for (let i = 0; i < 4; i++) {
+    await rpc(token, 'tools/list', {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(events('mcp_use').length - before, 1);
+});
+
+test('a page of an unknown website is refused, and a known one is not', async () => {
+  const { access_token: token } = await signIn();
+  const from = (origin) =>
+    fetch(`${SERVER}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, origin, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    }).then(async (r) => (await r.text(), r.status));
+  assert.equal(await from('https://claude.ai'), 200);
+  assert.equal(await from('http://localhost:6274'), 200);
+  assert.equal(await from('https://unknown.example'), 403);
 });
 
 test('a connection that the user ended is forgotten: the client signs in again', async () => {
@@ -249,4 +316,144 @@ test('a page that was used already is offered again, and a key is not taken wher
   const key = await open();
   const posted = await form('/approve', { handle: key.handle, action: 'approve', clientopt_apiKey: 'k' }, { cookie: key.cookie });
   assert.equal(posted.status, 400);
+});
+
+// ---------------------------------------------------------------------------
+// The protocols
+// ---------------------------------------------------------------------------
+
+const until = async (done) => {
+  for (let i = 0; i < 1300 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(done(), 'it did not happen in time');
+};
+const authorized = (token) => ({ requestInit: { headers: { authorization: `Bearer ${token}` } } });
+const TOOLS = 27;
+// One approval for all of these: the consent page is limited to a few visits a minute.
+let shared;
+const sharedToken = async () => (await (shared ??= signIn())).access_token;
+
+/** The official client of each generation, on the protocol that it opens with. */
+const clients = {
+  ...Object.fromEntries(
+    ['2025-03-26', '2025-06-18', '2025-11-25'].map((version) => [
+      version,
+      async (token) => {
+        const client = new OldClient({ name: 'old', version: '1' });
+        const transport = new OldHttp(new URL(`${SERVER}/mcp`), authorized(token));
+        const send = transport.send.bind(transport);
+        transport.send = (message, options) => {
+          if (message.method === 'initialize') message.params.protocolVersion = version;
+          return send(message, options);
+        };
+        await client.connect(transport);
+        assert.equal(transport.protocolVersion, version);
+        return client;
+      },
+    ]),
+  ),
+  '2026-07-28': async (token) => {
+    const client = new CurrentClient({ name: 'current', version: '1' }, { versionNegotiation: { mode: 'auto' } });
+    await client.connect(new CurrentHttp(new URL(`${SERVER}/mcp`), authorized(token)));
+    assert.equal(client.getNegotiatedProtocolVersion(), '2026-07-28');
+    return client;
+  },
+  '/sse': async (token) => {
+    const client = new OldClient({ name: 'sse', version: '1' });
+    const headers = { authorization: `Bearer ${token}` };
+    const withToken = (url, init) => fetch(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers } });
+    await client.connect(new SSEClientTransport(new URL(`${SERVER}/sse`), { requestInit: { headers }, eventSourceInit: { fetch: withToken } }));
+    return client;
+  },
+};
+
+for (const [name, connect] of Object.entries(clients)) {
+  test(`the official client on ${name}: the tools, a call, and the instructions`, async () => {
+    const token = await sharedToken();
+    const client = await connect(token);
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, TOOLS);
+    assert.match(client.getInstructions(), /^Graphor holds a project's documents/);
+    api.calls = [];
+    const answer = await client.callTool({ name: 'list_sources', arguments: {} });
+    assert.ok(!answer.isError);
+    assert.equal(api.calls[0].headers['x-graphor-project'], P1);
+    assert.match(api.calls[0].headers['x-graphor-client'], name === '/sse' ? /0\.30\.0 \(remote\)/ : /\(remote\)/);
+    await client.close();
+  });
+}
+
+// The server finds out when it writes to a connection that is gone: within two keep-alives.
+test('a client that goes away ends the calls of ask and extract, on both protocols', async () => {
+  const token = await sharedToken();
+  api.slow = true;
+  api.calls = [];
+  const open = [];
+  for (const version of ['2025-06-18', '2026-07-28']) {
+    for (const [name, args] of [
+      ['ask', { question: 'Q?' }],
+      ['extract', { user_instruction: 'Read it.', output_schema: { type: 'object', properties: {} } }],
+    ]) {
+      const client = await clients[version](token);
+      client.callTool({ name, arguments: args }).catch(() => {});
+      open.push(client);
+      await until(() => api.calls.length === open.length);
+    }
+  }
+  assert.ok(api.calls.every(({ hungUp }) => !hungUp));
+  await Promise.all(open.map((client) => client.close()));
+  await until(() => api.calls.every(({ hungUp }) => hungUp));
+  api.slow = undefined;
+});
+
+test('a cancel message alone ends the call on the current protocol, and not on the ones of 2025', async () => {
+  const token = await sharedToken();
+  api.slow = true;
+  const cancel = async (version) => {
+    const client = await clients[version](token);
+    const before = api.calls.length;
+    const stop = new AbortController();
+    const options = { signal: stop.signal };
+    const asked =
+      version === '2026-07-28' ?
+        client.callTool({ name: 'ask', arguments: { question: 'Q?' } }, options)
+      : client.callTool({ name: 'ask', arguments: { question: 'Q?' } }, undefined, options);
+    asked.catch(() => {});
+    await until(() => api.calls.length === before + 1);
+    stop.abort();
+    return { client, call: api.calls.at(-1) };
+  };
+  const current = await cancel('2026-07-28');
+  const old = await cancel('2025-06-18');
+  await until(() => current.call.hungUp);
+  // A known limit of a server without sessions (README). If this ever stops, the README can say so.
+  assert.ok(!old.call.hungUp);
+  await Promise.all([current.client.close(), old.client.close()]);
+  await until(() => old.call.hungUp);
+  api.slow = undefined;
+});
+
+test('a long answer keeps its connection alive, on both protocols', async () => {
+  const token = await sharedToken();
+  api.slow = 7_000;
+  const meta = {
+    'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '1' },
+    'io.modelcontextprotocol/clientCapabilities': {},
+  };
+  const ask = async (params, headers) => {
+    const response = await fetch(`${SERVER}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }),
+    });
+    const text = await response.text();
+    assert.match(text, /^:/m, 'a keep-alive comment came before the answer');
+    assert.match(text, /At last\./);
+  };
+  const params = { name: 'ask', arguments: { question: 'Q?' } };
+  await Promise.all([
+    ask(params, { 'mcp-protocol-version': '2025-06-18' }),
+    ask({ ...params, _meta: meta }, { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/call', 'mcp-name': 'ask' }),
+  ]);
+  api.slow = undefined;
 });

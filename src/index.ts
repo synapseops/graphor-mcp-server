@@ -2,11 +2,13 @@ import { DEFAULT_API_BASE_URL, makeOAuthConsent } from './app';
 import { isLoopbackHost, redirectAllowed, redirectRules, unknownRedirectHosts } from './redirects';
 import { plainClientName } from './client-name';
 import { type AccountProps, isAccountProps, onTokenExchange, sessionOptions } from './connect';
-import { recordRefusedRegistration, recordSession, type UsageEnv } from './usage';
+import { recordRefusedOrigin, recordRefusedRegistration, recordSession, recordUse, type UsageEnv } from './usage';
 import { McpAgent } from 'agents/mcp';
+import { createMcpHandler } from 'agents/mcp/server';
 import OAuthProvider, { getOAuthApi, type ClientRegistrationCallbackOptions, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { initMcpServer, newMcpServer, ClientOptions } from 'graphor-mcp/server';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { initMcpServer as initSseServer, newMcpServer as newSseServer } from 'graphor-mcp-v1/server';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 /** A session's approval: an API key that the user pasted, or a connection to their account. */
 type KeyProps = {
@@ -43,6 +45,34 @@ const serverConfig: ServerConfig = {
  */
 const serverOptions = { remoteUploads: true };
 
+type SseClientOptions = Parameters<typeof initSseServer>[0]['clientOptions'];
+
+/** What the package needs to serve one user: their credential, and what they granted. */
+function packageOptions(props: MCPProps, env: Env) {
+  const baseURL = env.GRAPHOR_API_BASE_URL ?? DEFAULT_API_BASE_URL;
+  if (isAccountProps(props)) return { ...serverOptions, ...sessionOptions(props, baseURL) };
+  return { ...serverOptions, clientOptions: { baseURL, ...props.clientProps } };
+}
+
+/** The user ended the connection in Graphor: its approval ends here too, so the client signs in again. */
+async function forget({ ownerId, grantId }: AccountProps, env: Env): Promise<void> {
+  if (!grantId) return;
+  try {
+    await getOAuthApi(providerOptions('https://localhost', env), env).revokeGrant(grantId, ownerId);
+    console.log(JSON.stringify({ event: 'connection_ended', connection: ownerId }));
+  } catch {
+    console.warn(JSON.stringify({ event: 'connection_not_forgotten', connection: ownerId }));
+  }
+}
+
+const onEnded = (props: MCPProps, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }) =>
+  isAccountProps(props) ? () => ctx.waitUntil(forget(props, env)) : undefined;
+
+/**
+ * The deprecated `/sse` address, and nothing else: one object for each session, on the last version of the
+ * package for the old protocol. It gets no new tools, and goes away with that address. Sessions that `/mcp`
+ * opened before it stopped keeping them are objects of this class too, and are never read again.
+ */
 export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
   server!: McpServer; // set by init()
 
@@ -56,30 +86,18 @@ export class GraphorMCP extends McpAgent<Env, unknown, MCPProps> {
   }
 
   async init() {
-    const props = this.props;
-    if (isAccountProps(props)) {
-      const options = { ...serverOptions, ...sessionOptions(props, this.env.GRAPHOR_API_BASE_URL ?? DEFAULT_API_BASE_URL) };
-      this.server = await newMcpServer(options);
-      initMcpServer({ server: this.server, ...options, onConnectionEnded: () => this.ctx.waitUntil(this.forget(props)) });
-      return;
-    }
-    this.server = await newMcpServer(serverOptions);
-    initMcpServer({
+    // An object that a request names and no session opened. Without a server the library then fails, and the
+    // caller, serveSse, answers 404.
+    if (!this.props) return;
+    const { clientOptions, ...options } = packageOptions(this.props, this.env);
+    this.server = await newSseServer(options);
+    await initSseServer({
       server: this.server,
-      clientOptions: { baseURL: this.env.GRAPHOR_API_BASE_URL ?? DEFAULT_API_BASE_URL, ...props?.clientProps },
-      ...serverOptions,
+      ...options,
+      // Two generations of the package bring two copies of the client's types, which hold the same values.
+      clientOptions: clientOptions as SseClientOptions,
+      onConnectionEnded: onEnded(this.props, this.env, this.ctx),
     });
-  }
-
-  /** The user ended the connection in Graphor: its approval ends here too, so the client signs in again. */
-  private async forget({ ownerId, grantId }: AccountProps): Promise<void> {
-    if (!grantId) return;
-    try {
-      await getOAuthApi(providerOptions('https://localhost', this.env), this.env).revokeGrant(grantId, ownerId);
-      console.log(JSON.stringify({ event: 'connection_ended', connection: ownerId }));
-    } catch {
-      console.warn(JSON.stringify({ event: 'connection_not_forgotten', connection: ownerId }));
-    }
   }
 }
 
@@ -140,15 +158,6 @@ export function checkClientRegistration(rules: string[], { clientMetadata }: Cli
 }
 
 /**
- * Routes a request that names a session only if its token belongs to the session's owner. The
- * session id is read exactly where the transport's own handler reads it: the `sessionId` query
- * parameter for SSE, the `mcp-session-id` header for streamable HTTP.
- */
-export function sessionIdFor(kind: 'sse' | 'streamable-http', request: Request): string | null {
-  return kind === 'sse' ? new URL(request.url).searchParams.get('sessionId') : request.headers.get('mcp-session-id');
-}
-
-/**
  * A 401 that makes the client sign in again. Tokens issued before owners were recorded carry no
  * owner; answering them with 401 (not 404) lets clients start a fresh authorization.
  */
@@ -163,30 +172,70 @@ export function signInAgain(request: Request): Response {
   });
 }
 
-function ownerGuarded(kind: 'sse' | 'streamable-http', handler: ExportedHandler<Env>): ExportedHandler<Env> {
-  return {
-    async fetch(request, env, ctx) {
-      const ownerId = (ctx as unknown as { props?: MCPProps }).props?.ownerId ?? '';
-      if (ownerId === '') return signInAgain(request as unknown as Request);
-      const sessionId = sessionIdFor(kind, request as unknown as Request);
-      if (sessionId !== null) {
-        const notFound = () => new Response('Session not found', { status: 404 });
-        if (sessionId === '') return notFound();
-        const stub = env.MCP_OBJECT.get(env.MCP_OBJECT.idFromName(`${kind}:${sessionId}`));
-        let matches = false;
-        try {
-          matches = await stub.ownerMatches(ownerId);
-        } catch {
-          matches = false;
-        }
-        if (!matches) return notFound();
-      } else {
-        recordSession(env as UsageEnv, ctx, kind, ownerId);
-      }
-      return handler.fetch!(request as never, env, ctx);
+const ownerOf = (ctx: ExecutionContext): MCPProps | undefined => (ctx as unknown as { props?: MCPProps }).props;
+
+/**
+ * `/mcp` keeps no session: each request gets a server of its own, with the credential read from the approval
+ * of that request. Clients of the protocols with sessions work too; they get no session id, and one that they
+ * still send is ignored.
+ */
+async function serveMcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const props = ownerOf(ctx);
+  if (!props?.ownerId) return signInAgain(request);
+  const handler = createMcpHandler(
+    async () => {
+      const options = packageOptions(props, env);
+      const server = await newMcpServer(options);
+      await initMcpServer({ server, ...options, onConnectionEnded: onEnded(props, env, ctx) });
+      return server;
     },
-  };
+    {
+      route: '/mcp',
+      // A stream even for one answer. Its keep-alive holds the connection while a long answer is written,
+      // and shows that the client is gone, which is seen only when something is sent: the answer then stops.
+      responseMode: 'sse',
+      keepAliveMs: 5_000,
+      allowedOriginHostnames: allowedOrigins(env, new URL(request.url).hostname),
+      // Its message can repeat what the client sent.
+      onerror: (error) => console.error(JSON.stringify({ event: 'mcp_request_failed', error: error.name })),
+    },
+  );
+  const response = await handler(request, env, ctx);
+  if (response.status === 403) recordRefusedOrigin(request.headers.get('origin'));
+  else if (request.method === 'POST') recordUse(env as UsageEnv, ctx, props.ownerId, request.headers.get('mcp-protocol-version'));
+  return response;
 }
+
+/** Web pages that may call this server from a browser: this server's own, the user's computer, and known clients. */
+export function allowedOrigins(env: { ALLOWED_ORIGIN_HOSTS?: string }, own: string): string[] {
+  const known = (env.ALLOWED_ORIGIN_HOSTS ?? '').split(',').map((host) => host.trim().toLowerCase());
+  return [own, 'localhost', '127.0.0.1', '[::1]', ...known.filter(Boolean)];
+}
+
+/**
+ * Routes a request that names a session only if its token belongs to the session's owner. The session id is
+ * read exactly where the transport's own handler reads it: the `sessionId` query parameter.
+ */
+async function serveSse(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const ownerId = ownerOf(ctx)?.ownerId ?? '';
+  if (ownerId === '') return signInAgain(request);
+  const sessionId = new URL(request.url).searchParams.get('sessionId');
+  if (sessionId !== null) {
+    const notFound = () => new Response('Session not found', { status: 404 });
+    if (sessionId === '') return notFound();
+    const stub = env.MCP_OBJECT.get(env.MCP_OBJECT.idFromName(`sse:${sessionId}`));
+    const matches = await stub.ownerMatches(ownerId).catch(() => false);
+    if (!matches) return notFound();
+  } else {
+    recordSession(env as UsageEnv, ctx, 'sse', ownerId);
+  }
+  return sse.fetch(request, env, ctx);
+}
+
+const sse = GraphorMCP.serveSSE('/sse');
+
+const served = (serve: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response>) =>
+  ({ fetch: serve }) as unknown as ExportedHandler<Env>;
 
 const providers = new Map<string, OAuthProvider<Env>>();
 
@@ -209,8 +258,8 @@ function providerOptions(origin: string, env: Env): OAuthProviderOptions<Env> {
   const rules = redirectRules(env);
   return {
       apiHandlers: {
-        '/sse': ownerGuarded('sse', GraphorMCP.serveSSE('/sse') as unknown as ExportedHandler<Env>), // legacy SSE
-        '/mcp': ownerGuarded('streamable-http', GraphorMCP.serve('/mcp') as unknown as ExportedHandler<Env>), // Streaming HTTP
+        '/sse': served(serveSse), // deprecated
+        '/mcp': served(serveMcp),
       },
       // Type assertion needed due to Headers type mismatch between Hono and @cloudflare/workers-types
       // At runtime, Hono's fetch handler is fully compatible with ExportedHandler
