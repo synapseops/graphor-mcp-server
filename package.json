@@ -14,6 +14,7 @@
     "cf-typegen": "wrangler types"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "marked": "^15.0.11",
     "typescript": "^5.8.3",
     "workers-mcp": "0.1.0-3",
@@ -22,9 +23,10 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.5.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@modelcontextprotocol/server": "2.4.0",
-    "agents": "0.33.0",
-    "graphor-mcp": "0.30.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "agents": "0.38.1",
+    "graphor-mcp": "0.31.0",
+    "graphor-mcp-v1": "npm:graphor-mcp@0.30.0",
     "hono": "^4.11.7",
     "zod": "4.6.7"
   }
